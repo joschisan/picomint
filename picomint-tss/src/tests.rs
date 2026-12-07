@@ -75,6 +75,7 @@ fn test_roundtrip() {
                 &public_nonces,
                 node,
                 &dealer_agg_pk(),
+                &[],
             );
 
             (node, share)
@@ -88,13 +89,15 @@ fn test_roundtrip() {
             &dealer_pk(THRESHOLD, *node),
             share,
             &public_nonces,
-            &dealer_agg_pk()
+            &dealer_agg_pk(),
+            &[]
         ));
     }
 
-    let signature = aggregate_signature_shares(message, &public_nonces, &shares, &dealer_agg_pk());
+    let signature =
+        aggregate_signature_shares(message, &public_nonces, &shares, &dealer_agg_pk(), &[]);
 
-    assert!(verify(message, &signature, &dealer_agg_pk()));
+    assert!(verify(message, &signature, &dealer_agg_pk(), &[]));
 }
 
 #[test]
@@ -112,6 +115,7 @@ fn test_one_of_one() {
         &nonces,
         0,
         &dealer_agg_pk(),
+        &[],
     );
 
     assert!(verify_signature_share(
@@ -120,7 +124,8 @@ fn test_one_of_one() {
         &dealer_pk(1, 0),
         &share,
         &nonces,
-        &dealer_agg_pk()
+        &dealer_agg_pk(),
+        &[]
     ));
 
     let signature = aggregate_signature_shares(
@@ -128,9 +133,10 @@ fn test_one_of_one() {
         &nonces,
         &once((0, share)).collect(),
         &dealer_agg_pk(),
+        &[],
     );
 
-    assert!(verify(message, &signature, &dealer_agg_pk()));
+    assert!(verify(message, &signature, &dealer_agg_pk(), &[]));
 }
 
 #[test]

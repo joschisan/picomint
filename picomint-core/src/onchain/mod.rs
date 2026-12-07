@@ -5,10 +5,10 @@ use bitcoin::{
 };
 use picomint_encoding::{Decodable, Encodable};
 use schemars::JsonSchema;
-use secp256k1::{PublicKey, Scalar, XOnlyPublicKey};
+use secp256k1::{Scalar, XOnlyPublicKey};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tss::AggregatePublicKey;
+use tss::{AggregatePublicKey, Tweak, tweaked_key};
 
 use crate::Amount;
 
@@ -32,12 +32,14 @@ pub const ONCHAIN_INPUT_FEE: Amount = Amount::from_sat(10);
 /// Fee the mint charges per onchain output.
 pub const ONCHAIN_OUTPUT_FEE: Amount = Amount::from_sat(10);
 
-pub fn tweak_public_key(pk: &PublicKey, tweak: &sha256::Hash) -> PublicKey {
-    pk.add_exp_tweak(
-        secp256k1::SECP256K1,
-        &Scalar::from_be_bytes(tweak.to_byte_array()).expect("Hash is within field order"),
-    )
-    .expect("Failed to tweak bitcoin public key")
+/// The scalar a tweak hash adds to the mint's aggregate key.
+pub fn tweak_scalar(tweak: &sha256::Hash) -> Scalar {
+    Scalar::from_be_bytes(tweak.to_byte_array()).expect("Hash is within field order")
+}
+
+/// The tweaks the mint signs under for a given tweak hash.
+pub fn key_tweaks(tweak: &sha256::Hash) -> [Tweak; 1] {
+    [Tweak::Plain(tweak_scalar(tweak))]
 }
 
 /// The mint's output key for a given tweak. We use the tweaked
@@ -46,10 +48,7 @@ pub fn tweak_public_key(pk: &PublicKey, tweak: &sha256::Hash) -> PublicKey {
 /// tweak is hash-derived, so no covert script path can exist, and we never
 /// spend via script path.
 pub fn tweaked_output_key(agg_pk: &AggregatePublicKey, tweak: &sha256::Hash) -> TweakedPublicKey {
-    tweak_public_key(&agg_pk.0, tweak)
-        .x_only_public_key()
-        .0
-        .dangerous_assume_tweaked()
+    tweaked_key(agg_pk, &key_tweaks(tweak)).dangerous_assume_tweaked()
 }
 
 /// The mint's P2TR script pubkey for a given tweak.

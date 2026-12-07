@@ -6,17 +6,16 @@
 //! we generate nonces from the operating system RNG instead of the spec's
 //! derivation, and deterministic signing is deliberately unsupported. The
 //! sign error vectors test caller-contract violations that our typed API
-//! either cannot represent or documents as caller responsibility, and tweak
-//! test cases do not apply since callers tweak key material externally.
+//! either cannot represent or documents as caller responsibility.
 
 use std::collections::BTreeMap;
 
-use secp256k1::{PublicKey, SecretKey};
+use secp256k1::{PublicKey, Scalar, SecretKey};
 use serde_json::Value;
 
 use crate::{
     AggregatePublicKey, PublicKeyShare, PublicNonce, SecretKeyShare, SecretNonce, SignatureShare,
-    aggregate_nonce_halves, key_scalar, serialize_ids, serialize_point, session_values_from,
+    Tweak, TweakContext, aggregate, aggregate_nonce_halves, serialize_ids, serialize_point,
     sign_share, verify, verify_signature_share,
 };
 
@@ -82,6 +81,41 @@ fn nonce_map(ids: &[u64], indices: &[usize], pubnonces: &[Value]) -> BTreeMap<u6
         .collect()
 }
 
+/// The tweaks of a test case, or `None` if one of them is outside the scalar
+/// field, which the type system rejects before any algorithm can run.
+fn tweaks(group: &Value, test: &Value) -> Option<Vec<Tweak>> {
+    indices(&test["tweak_indices"])
+        .into_iter()
+        .zip(test["is_xonly"].as_array().expect("There are tweak modes"))
+        .map(|(index, is_xonly)| {
+            let tweak: [u8; 32] = bytes(&group["tweaks"][index])
+                .try_into()
+                .expect("The tweak is 32 bytes");
+
+            let scalar = Scalar::from_be_bytes(tweak).ok()?;
+
+            if is_xonly.as_bool().expect("The tweak mode is a boolean") {
+                Some(Tweak::XOnly(scalar))
+            } else {
+                Some(Tweak::Plain(scalar))
+            }
+        })
+        .collect()
+}
+
+fn secret_nonce(value: &Value) -> SecretNonce {
+    let bytes = bytes(value);
+
+    SecretNonce(
+        SecretKey::from_slice(&bytes[..32]).expect("The first secret nonce is valid"),
+        SecretKey::from_slice(&bytes[32..]).expect("The second secret nonce is valid"),
+    )
+}
+
+fn index(value: &Value) -> usize {
+    value.as_u64().expect("The index is an integer") as usize
+}
+
 fn serialized_aggnonce(nonces: &BTreeMap<u64, PublicNonce>) -> Vec<u8> {
     let halves = aggregate_nonce_halves(nonces);
 
@@ -124,27 +158,14 @@ fn test_sign_verify_vectors() {
 
             let my_id = test["signer_id"].as_u64().expect("The id is an integer");
 
-            let secnonce = bytes(
-                &secnonces[test["secnonce_index"]
-                    .as_u64()
-                    .expect("The index is an integer") as usize],
-            );
-
-            let nonce = SecretNonce(
-                SecretKey::from_slice(&secnonce[..32]).expect("The first secret nonce is valid"),
-                SecretKey::from_slice(&secnonce[32..]).expect("The second secret nonce is valid"),
-            );
+            let nonce = secret_nonce(&secnonces[index(&test["secnonce_index"])]);
 
             let sks = SecretKeyShare(
-                SecretKey::from_slice(&bytes(
-                    &secshares[test["secshare_index"]
-                        .as_u64()
-                        .expect("The index is an integer") as usize],
-                ))
-                .expect("The secret share is valid"),
+                SecretKey::from_slice(&bytes(&secshares[index(&test["secshare_index"])]))
+                    .expect("The secret share is valid"),
             );
 
-            let share = sign_share(msg, &sks, nonce, &nonces, my_id, &agg_pk);
+            let share = sign_share(msg, &sks, nonce, &nonces, my_id, &agg_pk, &[]);
 
             assert_eq!(
                 share.0.secret_bytes().to_vec(),
@@ -169,7 +190,13 @@ fn test_sign_verify_vectors() {
             ));
 
             assert!(verify_signature_share(
-                msg, my_id, &pks, &share, &nonces, &agg_pk
+                msg,
+                my_id,
+                &pks,
+                &share,
+                &nonces,
+                &agg_pk,
+                &[]
             ));
         }
 
@@ -203,7 +230,8 @@ fn test_sign_verify_vectors() {
                 &pks,
                 &SignatureShare(psig),
                 &nonces,
-                &agg_pk
+                &agg_pk,
+                &[]
             ));
         }
     }
@@ -271,49 +299,128 @@ fn test_sig_agg_vectors() {
             .as_array()
             .expect("There are valid tests")
         {
-            if !test["tweak_indices"]
-                .as_array()
-                .expect("There are tweak indices")
-                .is_empty()
-            {
-                continue; // we tweak key material externally
-            }
-
             let Some(msg) = message(&test["msg"]) else {
                 continue;
             };
 
-            let ids = serialize_ids(ids(&test["ids"]).into_iter());
-            let halves = aggnonce_halves(&test["aggnonce"]);
+            let tweaks = tweaks(group, test).expect("The tweaks are valid");
 
-            let (_, group_nonce, _) = session_values_from(&msg, &ids, &halves, &agg_pk);
-
-            let response = test["psigs"]
+            let psigs = test["psigs"]
                 .as_array()
                 .expect("There are partial signatures")
                 .iter()
-                .map(|psig| SecretKey::from_slice(&bytes(psig)).expect("The psig is valid"))
-                .reduce(|accumulator, psig| {
-                    accumulator
-                        .add_tweak(&key_scalar(&psig))
-                        .expect("The intermediate sums are nonzero")
-                })
-                .expect("There is at least one partial signature");
+                .map(|psig| {
+                    SignatureShare(SecretKey::from_slice(&bytes(psig)).expect("The psig is valid"))
+                });
 
-            let mut signature = group_nonce.x_only_public_key().0.serialize().to_vec();
+            let signature = aggregate(
+                &msg,
+                &serialize_ids(ids(&test["ids"]).into_iter()),
+                &aggnonce_halves(&test["aggnonce"]),
+                psigs,
+                &TweakContext::new(&agg_pk, &tweaks).expect("The tweaked key is valid"),
+            );
 
-            signature.extend(response.secret_bytes());
+            assert_eq!(
+                signature.as_ref().to_vec(),
+                bytes(&test["expected"]),
+                "signature mismatch"
+            );
 
-            assert_eq!(signature, bytes(&test["expected"]), "signature mismatch");
-
-            let signature = secp256k1::schnorr::Signature::from_slice(&signature)
-                .expect("The signature is 64 bytes");
-
-            assert!(verify(msg, &signature, &agg_pk));
+            assert!(verify(msg, &signature, &agg_pk, &tweaks));
 
             aggregated += 1;
         }
     }
 
     assert!(aggregated > 0, "no sig agg vectors were exercised");
+}
+
+#[test]
+fn test_tweak_vectors() {
+    let vectors: Value = serde_json::from_str(include_str!("vectors/tweak_vectors.json"))
+        .expect("The vector file is valid json");
+
+    let mut signed = 0;
+
+    for group in vectors["test_groups"]
+        .as_array()
+        .expect("There are test groups")
+    {
+        let agg_pk = AggregatePublicKey(point(&group["thresh_pk"]));
+        let pubshares = group["pubshares"].as_array().expect("There are pubshares");
+        let pubnonces = group["pubnonces"].as_array().expect("There are pubnonces");
+        let secshares = group["secshares"].as_array().expect("There are secshares");
+        let secnonces = group["secnonces"].as_array().expect("There are secnonces");
+
+        for test in group["valid_tests"]
+            .as_array()
+            .expect("There are valid tests")
+        {
+            let msg = message(&test["msg"]).expect("The message is 32 bytes");
+            let tweaks = tweaks(group, test).expect("The tweaks are valid");
+            let ids = ids(&test["ids"]);
+            let nonces = nonce_map(&ids, &indices(&test["pubnonce_indices"]), pubnonces);
+            let signer_id = test["signer_id"].as_u64().expect("The id is an integer");
+
+            let sks = SecretKeyShare(
+                SecretKey::from_slice(&bytes(&secshares[index(&test["secshare_index"])]))
+                    .expect("The secret share is valid"),
+            );
+
+            let share = sign_share(
+                msg,
+                &sks,
+                secret_nonce(&secnonces[index(&test["secnonce_index"])]),
+                &nonces,
+                signer_id,
+                &agg_pk,
+                &tweaks,
+            );
+
+            assert_eq!(
+                share.0.secret_bytes().to_vec(),
+                bytes(&test["expected"]),
+                "partial signature mismatch"
+            );
+
+            let position = ids
+                .iter()
+                .position(|id| *id == signer_id)
+                .expect("The id is present");
+
+            let pks = PublicKeyShare(point(
+                &pubshares[indices(&test["pubshare_indices"])[position]],
+            ));
+
+            assert!(verify_signature_share(
+                msg, signer_id, &pks, &share, &nonces, &agg_pk, &tweaks
+            ));
+
+            signed += 1;
+        }
+
+        for test in group["error_tests"]
+            .as_array()
+            .expect("There are error tests")
+        {
+            // A tweak without a mode cannot be represented.
+            if indices(&test["tweak_indices"]).len()
+                != test["is_xonly"]
+                    .as_array()
+                    .expect("There are tweak modes")
+                    .len()
+            {
+                continue;
+            }
+
+            assert!(
+                tweaks(group, test)
+                    .and_then(|tweaks| TweakContext::new(&agg_pk, &tweaks))
+                    .is_none()
+            );
+        }
+    }
+
+    assert!(signed > 0, "no tweak vectors were exercised");
 }

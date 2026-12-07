@@ -37,11 +37,10 @@ use picomint_core::onchain::config::{OnchainConfig, OnchainConfigPrivate};
 use picomint_core::onchain::methods::OnchainMethod;
 use picomint_core::onchain::{
     BlockTx, BlockVote, MintUtxo, ONCHAIN_DUST_LIMIT, ONCHAIN_FEERATE_BASE, OnchainInputError,
-    OnchainOutputError, TrackedOutput, TxInfo, is_potential_receive, tweak_public_key,
+    OnchainOutputError, TrackedOutput, TxInfo, is_potential_receive, key_tweaks, tweak_scalar,
     tweaked_script_pubkey,
 };
 use picomint_core::secret::Secret;
-use secp256k1::Scalar;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 use tss::{
@@ -799,10 +798,17 @@ fn process_signature_shares(
             verify_signature_share(
                 *msg,
                 node.to_u64(),
-                &tweaked_pks(server, &node, &utxo.tweak),
+                server
+                    .cfg
+                    .consensus
+                    .onchain
+                    .pks
+                    .get(&node)
+                    .expect("Failed to get public key share of node from config"),
                 share,
                 &nonce_column(&chunk, index),
-                &tweaked_agg_pk(server, &utxo.tweak),
+                &server.cfg.consensus.onchain.agg_pk,
+                &key_tweaks(&utxo.tweak),
             ),
             "Invalid signature share"
         );
@@ -900,10 +906,6 @@ fn script_pubkey(server: &Server, tweak: &sha256::Hash) -> ScriptBuf {
     tweaked_script_pubkey(&server.cfg.consensus.onchain.agg_pk, tweak)
 }
 
-fn tweak_scalar(tweak: &sha256::Hash) -> Scalar {
-    Scalar::from_be_bytes(tweak.to_byte_array()).expect("Hash is within field order")
-}
-
 pub fn tweaked_sks(server: &Server, tweak: &sha256::Hash) -> SecretKeyShare {
     SecretKeyShare(
         server
@@ -915,25 +917,6 @@ pub fn tweaked_sks(server: &Server, tweak: &sha256::Hash) -> SecretKeyShare {
             .add_tweak(&tweak_scalar(tweak))
             .expect("Failed to tweak wallet secret key share"),
     )
-}
-
-fn tweaked_pks(server: &Server, node: &NodeId, tweak: &sha256::Hash) -> PublicKeyShare {
-    let pks = server
-        .cfg
-        .consensus
-        .onchain
-        .pks
-        .get(node)
-        .expect("Failed to get public key share of node from config");
-
-    PublicKeyShare(tweak_public_key(&pks.0, tweak))
-}
-
-fn tweaked_agg_pk(server: &Server, tweak: &sha256::Hash) -> AggregatePublicKey {
-    AggregatePublicKey(tweak_public_key(
-        &server.cfg.consensus.onchain.agg_pk.0,
-        tweak,
-    ))
 }
 
 /// The BIP341 keyspend sighash of every input of the transaction.
@@ -979,11 +962,12 @@ fn sign_tx(
         .map(|(index, ((utxo, msg), nonce))| {
             sign_share(
                 *msg,
-                &tweaked_sks(server, &utxo.tweak),
+                &server.cfg.private.onchain.sks,
                 nonce,
                 &nonce_column(chunk, index),
                 server.cfg.private.identity.to_u64(),
-                &tweaked_agg_pk(server, &utxo.tweak),
+                &server.cfg.consensus.onchain.agg_pk,
+                &key_tweaks(&utxo.tweak),
             )
         })
         .collect()
@@ -1016,11 +1000,17 @@ fn finalize_tx(
             *msg,
             &nonce_column(chunk, index),
             &shares,
-            &tweaked_agg_pk(server, &utxo.tweak),
+            &server.cfg.consensus.onchain.agg_pk,
+            &key_tweaks(&utxo.tweak),
         );
 
         assert!(
-            tss::verify(*msg, &signature, &tweaked_agg_pk(server, &utxo.tweak)),
+            tss::verify(
+                *msg,
+                &signature,
+                &server.cfg.consensus.onchain.agg_pk,
+                &key_tweaks(&utxo.tweak),
+            ),
             "Aggregated signature failed verification"
         );
 
