@@ -1,6 +1,6 @@
 //! Tests against the BIP 445 test vectors, vendored from
 //! <https://github.com/siv2r/bip-frost-signing> (python/vectors) at
-//! commit 4b566d5.
+//! commit fae201c (version 0.14.0).
 //!
 //! The nonce generation and deterministic signing vectors are not applicable:
 //! we generate nonces from the operating system RNG instead of the spec's
@@ -114,7 +114,6 @@ fn test_sign_verify_vectors() {
             };
 
             let ids = ids(&test["ids"]);
-            let pubshare_indices = indices(&test["pubshare_indices"]);
             let nonces = nonce_map(&ids, &indices(&test["pubnonce_indices"]), pubnonces);
 
             assert_eq!(
@@ -123,7 +122,7 @@ fn test_sign_verify_vectors() {
                 "aggregated nonce mismatch"
             );
 
-            let my_id = test["my_id"].as_u64().expect("The id is an integer");
+            let my_id = test["signer_id"].as_u64().expect("The id is an integer");
 
             let secnonce = bytes(
                 &secnonces[test["secnonce_index"]
@@ -153,18 +152,25 @@ fn test_sign_verify_vectors() {
                 "partial signature mismatch"
             );
 
+            signed += 1;
+
+            // The public share list is optional for signing in the spec.
+            if test["pubshare_indices"].is_null() {
+                continue;
+            }
+
             let position = ids
                 .iter()
                 .position(|id| *id == my_id)
                 .expect("The id is present");
 
-            let pks = PublicKeyShare(point(&pubshares[pubshare_indices[position]]));
+            let pks = PublicKeyShare(point(
+                &pubshares[indices(&test["pubshare_indices"])[position]],
+            ));
 
             assert!(verify_signature_share(
                 msg, my_id, &pks, &share, &nonces, &agg_pk
             ));
-
-            signed += 1;
         }
 
         for test in group["verify_fail_tests"]

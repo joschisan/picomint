@@ -12,8 +12,13 @@
 //!
 //! BIP 445's accumulated tweak context is deliberately omitted: callers
 //! tweak the secret key shares and the aggregate public key externally,
-//! which is equivalent since additive tweaks pass through Lagrange
-//! interpolation.
+//! which is sound since additive tweaks pass through Lagrange interpolation.
+//! A session is therefore a spec session whose threshold key is the tweaked
+//! key and whose tweak list is empty, so the accumulated sign is one and the
+//! binding coefficient commits to the parity of the key we are handed. The
+//! final signature equals the one the spec produces from the untweaked key
+//! and a list of plain tweaks; the signature shares differ, since ours
+//! already carry the tweak the spec adds at aggregation.
 
 use std::collections::BTreeMap;
 
@@ -253,7 +258,12 @@ fn session_values_from(
     halves: &(Option<PublicKey>, Option<PublicKey>),
     pk: &AggregatePublicKey,
 ) -> (Scalar, PublicKey, Scalar) {
-    let pk_xonly = pk.0.x_only_public_key().0;
+    let (pk_xonly, parity) = pk.0.x_only_public_key();
+
+    let share_negated = match parity {
+        Parity::Even => 0,
+        Parity::Odd => 1,
+    };
 
     let signers = u32::try_from(ids.len() / 4).expect("The signing set size fits four bytes");
 
@@ -265,6 +275,7 @@ fn session_values_from(
             &serialize_point(&halves.0),
             &serialize_point(&halves.1),
             &pk_xonly.serialize(),
+            &[share_negated],
             msg,
         ],
     ));
