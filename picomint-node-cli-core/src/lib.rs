@@ -7,6 +7,7 @@ use chrono::NaiveDate;
 use clap::Args;
 use picomint_core::NodeId;
 use picomint_core::bitcoin::Txid;
+use picomint_core::bitcoin::hashes::sha256;
 use picomint_core::config::{MintId, NodeConfig, NodeSetupCode};
 use picomint_core::error::ErrorCode;
 use picomint_core::expiry::ExpiryStatus;
@@ -371,18 +372,20 @@ pub struct HistoryResponse {
 // --- /onchain/rugpull ---
 
 /// This node's share of the key to the mint wallet, for draining it once
-/// the mint has expired: the share is tweaked for the current wallet UTXO,
-/// and additive tweaks commute with Lagrange interpolation, so
-/// `picomint-rugpull` interpolates a threshold of nodes' shares into the
-/// UTXO's key. Secret: pipe it into a file, never to a terminal.
+/// the mint has expired: `picomint-rugpull` interpolates a threshold of
+/// nodes' shares into the wallet key and tweaks it for the current wallet
+/// UTXO. Secret: pipe it into a file, never to a terminal.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RugpullResponse {
     /// The node this share belongs to, its evaluation point
     pub node: NodeId,
-    /// The share, tweaked for the wallet UTXO at the time of export, so it
-    /// is only valid while `tx_tip` stays what it is now
+    /// The share of the wallet key
     #[schemars(with = "String")]
     pub sks: SecretKeyShare,
+    /// The tweak of the wallet UTXO at the time of export, so the file is
+    /// only valid while `tx_tip` stays what it is now
+    #[schemars(with = "String")]
+    pub tweak: sha256::Hash,
 }
 
 // --- /gateway/* ---

@@ -9,9 +9,10 @@ use rand_chacha::ChaChaRng;
 use secp256k1::{SECP256K1, Scalar, SecretKey, constants};
 
 use crate::{
-    AggregatePublicKey, PublicKeyShare, SecretKeyShare, SignatureShare, aggregate_signature_shares,
-    derive_pk_share, generate_nonce, invert, key_from_u64, key_scalar, scalar_from_u64,
-    scalar_mod_order, sign_share, verify, verify_signature_share,
+    AggregatePublicKey, PublicKeyShare, SecretKeyShare, SignatureShare, Tweak,
+    aggregate_signature_shares, derive_pk_share, generate_nonce, interpolate_secret_key, invert,
+    key_from_u64, key_scalar, scalar_from_u64, scalar_mod_order, sign_share, tweaked_key, verify,
+    verify_signature_share,
 };
 
 fn dealer_agg_pk() -> AggregatePublicKey {
@@ -137,6 +138,47 @@ fn test_one_of_one() {
     );
 
     assert!(verify(message, &signature, &dealer_agg_pk(), &[]));
+}
+
+#[test]
+fn test_interpolate_secret_key() {
+    const THRESHOLD: u64 = 3;
+
+    let shares = (1..=THRESHOLD)
+        .map(|node| (node, dealer_sk(THRESHOLD, node)))
+        .collect::<BTreeMap<u64, SecretKeyShare>>();
+
+    assert_eq!(interpolate_secret_key(&shares, &[]), coefficient(0));
+
+    // Two x-only tweaks in a row negate the key at least once for one of
+    // the two starting parities.
+    for agg_sk in [coefficient(0), coefficient(0).negate()] {
+        let shares = shares
+            .iter()
+            .map(|(node, share)| {
+                let share = if agg_sk == coefficient(0) {
+                    share.0
+                } else {
+                    share.0.negate()
+                };
+
+                (*node, SecretKeyShare(share))
+            })
+            .collect::<BTreeMap<u64, SecretKeyShare>>();
+
+        let tweaks = [
+            Tweak::Plain(scalar_from_u64(5)),
+            Tweak::XOnly(scalar_from_u64(7)),
+            Tweak::XOnly(scalar_from_u64(11)),
+        ];
+
+        assert_eq!(
+            interpolate_secret_key(&shares, &tweaks)
+                .x_only_public_key(SECP256K1)
+                .0,
+            tweaked_key(&AggregatePublicKey(agg_sk.public_key(SECP256K1)), &tweaks)
+        );
+    }
 }
 
 #[test]

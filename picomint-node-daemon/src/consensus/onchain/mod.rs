@@ -37,7 +37,7 @@ use picomint_core::onchain::config::{OnchainConfig, OnchainConfigPrivate};
 use picomint_core::onchain::methods::OnchainMethod;
 use picomint_core::onchain::{
     BlockTx, BlockVote, MintUtxo, ONCHAIN_DUST_LIMIT, ONCHAIN_FEERATE_BASE, OnchainInputError,
-    OnchainOutputError, TrackedOutput, TxInfo, is_potential_receive, key_tweaks, tweak_scalar,
+    OnchainOutputError, TrackedOutput, TxInfo, is_potential_receive, key_tweaks,
     tweaked_script_pubkey,
 };
 use picomint_core::secret::Secret;
@@ -904,19 +904,6 @@ pub fn receive_fee(server: &Server, dbtx: &impl DbRead) -> Option<Amount> {
 
 fn script_pubkey(server: &Server, tweak: &sha256::Hash) -> ScriptBuf {
     tweaked_script_pubkey(&server.cfg.consensus.onchain.agg_pk, tweak)
-}
-
-pub fn tweaked_sks(server: &Server, tweak: &sha256::Hash) -> SecretKeyShare {
-    SecretKeyShare(
-        server
-            .cfg
-            .private
-            .onchain
-            .sks
-            .0
-            .add_tweak(&tweak_scalar(tweak))
-            .expect("Failed to tweak wallet secret key share"),
-    )
 }
 
 /// The BIP341 keyspend sighash of every input of the transaction.

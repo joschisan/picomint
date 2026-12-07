@@ -32,14 +32,11 @@ pub const ONCHAIN_INPUT_FEE: Amount = Amount::from_sat(10);
 /// Fee the mint charges per onchain output.
 pub const ONCHAIN_OUTPUT_FEE: Amount = Amount::from_sat(10);
 
-/// The scalar a tweak hash adds to the mint's aggregate key.
-pub fn tweak_scalar(tweak: &sha256::Hash) -> Scalar {
-    Scalar::from_be_bytes(tweak.to_byte_array()).expect("Hash is within field order")
-}
-
 /// The tweaks the mint signs under for a given tweak hash.
 pub fn key_tweaks(tweak: &sha256::Hash) -> [Tweak; 1] {
-    [Tweak::Plain(tweak_scalar(tweak))]
+    [Tweak::Plain(
+        Scalar::from_be_bytes(tweak.to_byte_array()).expect("Hash is within field order"),
+    )]
 }
 
 /// The mint's output key for a given tweak. We use the tweaked

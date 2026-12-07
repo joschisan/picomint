@@ -17,7 +17,7 @@ pub async fn run_test(env: &TestEnv) -> anyhow::Result<()> {
         .map(|node| cli::node_data_dir(&env.data_dir, node))
         .collect();
 
-    // A rugpull secret is tweaked for the mint UTXO its node currently
+    // A rugpull secret names the tweak of the mint UTXO its node currently
     // holds, and the tool only finds a confirmed one. The restored nodes
     // are still catching up when the restore test ends, so wait until
     // every exporting node holds the same transaction tip and nothing is

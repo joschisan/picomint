@@ -504,14 +504,18 @@ fn scalar_mod_order(mut bytes: [u8; 32]) -> Scalar {
     Scalar::from_be_bytes(bytes).expect("The value is reduced below the curve order")
 }
 
-/// Reconstructs the secret key from a threshold of key shares keyed by the
-/// node ids they were dealt to. Fewer shares than the threshold yield some
-/// other key rather than an error, since the shares alone cannot tell.
+/// Reconstructs the secret key of the aggregate public key under the tweaks
+/// from a threshold of key shares keyed by the node ids they were dealt to.
+/// Fewer shares than the threshold yield some other key rather than an
+/// error, since the shares alone cannot tell.
 ///
 /// # Panics
-/// If shares is empty
-pub fn interpolate_secret_key(shares: &BTreeMap<u64, SecretKeyShare>) -> SecretKey {
-    shares
+/// If shares is empty or a tweak takes the key to the point at infinity
+pub fn interpolate_secret_key(
+    shares: &BTreeMap<u64, SecretKeyShare>,
+    tweaks: &[Tweak],
+) -> SecretKey {
+    let key = shares
         .iter()
         .map(|(node, share)| {
             share
@@ -526,7 +530,18 @@ pub fn interpolate_secret_key(shares: &BTreeMap<u64, SecretKeyShare>) -> SecretK
             sum.add_tweak(&key_scalar(&term))
                 .expect("The reconstructed key is zero with negligible probability")
         })
-        .expect("There is at least one share")
+        .expect("There is at least one share");
+
+    let ctx = tweak_context(&AggregatePublicKey(key.public_key(SECP256K1)), tweaks);
+
+    let key = if ctx.negated { key.negate() } else { key };
+
+    match ctx.tweak {
+        Some(tweak) => key
+            .add_tweak(&key_scalar(&tweak))
+            .expect("The tweaked key is not the point at infinity"),
+        None => key,
+    }
 }
 
 /// The Lagrange multiplier at zero for the node's evaluation point in the
