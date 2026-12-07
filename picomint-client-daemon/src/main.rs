@@ -59,6 +59,9 @@ pub struct AppState {
 }
 
 fn main() -> anyhow::Result<()> {
+    // rustls deprecates ring for its lack of post-quantum key exchange; we
+    // stay on it, like iroh's `tls-ring`, until the whole workspace moves.
+    #[allow(deprecated)]
     tokio_rustls::rustls::crypto::ring::default_provider()
         .install_default()
         .ok();
