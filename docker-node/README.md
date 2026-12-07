@@ -220,7 +220,7 @@ A threshold of nodes send their files to whoever pulls the rug. That operator pa
 picomint-rugpull <nodes> <address> --bitcoind-url http://user:pass@127.0.0.1:8332 --secret rugpull-0.json --secret rugpull-1.json ...
 ```
 
-The fee rate defaults to bitcoind's estimate; `--fee-rate-sat-per-vb` overrides it. The network is whatever bitcoind runs, and the address must be for it. If the tool reports no funds at the address the secrets reconstruct, a node exported before the last transaction confirmed, or a secret was copied wrong.
+The fee rate defaults to bitcoind's estimate; `--fee-rate-sat-per-vb` overrides it. The network is whatever bitcoind runs, and the address must be for it. If the tool reports that a secret is for a different mint transaction than the others, or no funds at the address the secrets reconstruct, a node exported before the last transaction confirmed, or a secret was copied wrong.
 
 ## Interfaces
 

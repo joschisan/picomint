@@ -151,7 +151,8 @@ pub fn router(api: Arc<ConsensusApi>) -> Router {
 
         Ok(Json(RugpullResponse {
             node: api.server.cfg.private.identity,
-            sks: onchain::tweaked_sks(&api.server, &wallet.tweak),
+            sks: api.server.cfg.private.onchain.sks,
+            tweak: wallet.tweak,
         }))
     }
 

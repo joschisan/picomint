@@ -2,8 +2,9 @@
 //!
 //! After the mint has stopped transacting, every node exports its rugpull
 //! secret with `picomint-node-cli onchain rugpull` into a file. A
-//! threshold of those files interpolates into the secret key of the mint's
-//! current UTXO, whose public key is the address holding the funds. The
+//! threshold of those files interpolates into the wallet key, which the
+//! tweak they all name turns into the secret key of the mint's current
+//! UTXO, whose public key is the address holding the funds. The
 //! tool looks that address up in the UTXO set of the operator's bitcoind,
 //! drains it to the destination with a taproot key spend, and broadcasts
 //! through the same bitcoind. Secrets never leave the machine.
@@ -23,6 +24,7 @@ use bitcoin::{
 };
 use clap::Parser;
 use picomint_bitcoind::BitcoindClient;
+use picomint_core::onchain::key_tweaks;
 use picomint_core::{ALLOWED_MINT_SIZES, NumNodes};
 use picomint_node_cli_core::RugpullResponse;
 use secp256k1::{Keypair, Message, SECP256K1};
@@ -73,6 +75,7 @@ async fn main() -> anyhow::Result<()> {
     let threshold = NumNodes::from(cli.nodes).threshold();
 
     let mut shares = BTreeMap::new();
+    let mut tweak = None;
 
     for path in &cli.secret {
         let file =
@@ -89,6 +92,12 @@ async fn main() -> anyhow::Result<()> {
         );
 
         ensure!(
+            *tweak.get_or_insert(secret.tweak) == secret.tweak,
+            "The rugpull secret of node {} is for a different mint transaction than the others. Every node must export its secret after the mint's last onchain transaction has confirmed",
+            secret.node
+        );
+
+        ensure!(
             shares.insert(secret.node.to_u64(), secret.sks).is_none(),
             "Two rugpull secrets are from node {}",
             secret.node
@@ -102,7 +111,12 @@ async fn main() -> anyhow::Result<()> {
         shares.len()
     );
 
-    let keypair = Keypair::from_secret_key(SECP256K1, &interpolate_secret_key(&shares));
+    let tweak = tweak.expect("There is at least a threshold of secrets");
+
+    let keypair = Keypair::from_secret_key(
+        SECP256K1,
+        &interpolate_secret_key(&shares, &key_tweaks(&tweak)),
+    );
 
     // The mint uses the tweaked aggregate key as the taproot output key
     // directly, without a BIP341 taptweak, so neither do we.
